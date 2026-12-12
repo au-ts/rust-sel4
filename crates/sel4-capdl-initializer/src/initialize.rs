@@ -603,11 +603,22 @@ impl<'a> Initializer<'a> {
 
     fn init_asids(&self) -> Result<()> {
         debug!("Initializing ASIDs");
-        for (obj_id, _obj) in
-            self.filter_objects_with::<object::ArchivedPageTable>(|obj| obj.is_root)
+        let pool_entries = (1usize << sel4::ObjectBlueprint::asid_pool().physical_size_bits())
+            / core::mem::size_of::<sel4::Word>();
+        for (index, (obj_id, _obj)) in self
+            .filter_objects_with::<object::ArchivedPageTable>(|obj| obj.is_root)
+            .enumerate()
         {
             let pgd = self.orig_cap::<cap_type::VSpace>(obj_id);
-            init_thread::slot::ASID_POOL.cap().asid_pool_assign(pgd)?;
+            // ASID zero is invalid and the root task already uses ASID one.
+            let pool_index = (index + 2) / pool_entries;
+            if pool_index == 0 {
+                init_thread::slot::ASID_POOL.cap().asid_pool_assign(pgd)?;
+            } else {
+                let pool_id = self.spec.asid_slots.get(pool_index - 1).expect("missing ASID pool");
+                self.orig_cap::<cap_type::AsidPool>(*pool_id)
+                    .asid_pool_assign(pgd)?;
+            }
         }
         Ok(())
     }
